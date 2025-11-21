@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <title>Mini Messenger + Video</title>
+  <style>
+    #messages { height: 200px; overflow:auto; border:1px solid #ccc; margin-bottom:10px; padding:5px; }
+    video { width: 300px; height: 200px; border:1px solid #000; margin:5px; }
+  </style>
+</head>
+<body>
+  <h1>Mini Messenger</h1>
+
+  <div id="messages"></div>
+  <input type="text" id="msgInput" placeholder="Type a message..." />
+  <button onclick="sendMsg()">Send</button>
+
+  <h2>Video Chat</h2>
+  <video id="localVideo" autoplay muted></video>
+  <video id="remoteVideo" autoplay></video>
+
+  <script>
+    const messages = document.getElementById("messages");
+    const ws = new WebSocket("ws://localhost:8080/ws"); 
+
+    ws.onmessage = (event) => {
+      try {
+        const data = JSON.parse(event.data);
+        if(data.type === "offer" || data.type === "answer" || data.type === "ice"){
+          handleSignal(data);
+        }
+      } catch {
+        const msgDiv = document.createElement("div");
+        msgDiv.textContent = event.data;
+        messages.appendChild(msgDiv);
+        messages.scrollTop = messages.scrollHeight;
+      }
+    };
+
+    function sendMsg() {
+      const input = document.getElementById("msgInput");
+      if(input.value){
+        ws.send(input.value);
+        input.value = '';
+      }
+    }
+
+    // --- WebRTC ---
+    const localVideo = document.getElementById("localVideo");
+    const remoteVideo = document.getElementById("remoteVideo");
+
+    const pc = new RTCPeerConnection({
+      iceServers: [
+        { urls: "stun:stun.l.google.com:19302" },
+        { urls: "turn:YOUR_VPS_IP:3478", username: "turnuser", credential: "turnpass" } 
+      ]
+    });
+
+    pc.onicecandidate = event => {
+      if(event.candidate){
+        ws.send(JSON.stringify({ type: "ice", candidate: event.candidate }));
+      }
+    };
+
+    pc.ontrack = event => {
+      remoteVideo.srcObject = event.streams[0];
+    };
+
+    navigator.mediaDevices.getUserMedia({ video:true, audio:true })
+      .then(stream => {
+        localVideo.srcObject = stream;
+        stream.getTracks().forEach(track => pc.addTrack(track, stream));
+      });
+
+    async function handleSignal(data){
+      if(data.type === "offer"){
+        await pc.setRemoteDescription(new RTCSessionDescription(data.sdp));
+        const answer = await pc.createAnswer();
+        await pc.setLocalDescription(answer);
+        ws.send(JSON.stringify({ type:"answer", sdp: pc.localDescription }));
+      } else if(data.type === "answer"){
+        await pc.setRemoteDescription(new RTCSessionDescription(data.sdp));
+      } else if(data.type === "ice"){
+        await pc.addIceCandidate(data.candidate);
+      }
+    }
+
+    async function startCall(){
+      const offer = await pc.createOffer();
+      await pc.setLocalDescription(offer);
+      ws.send(JSON.stringify({ type:"offer", sdp: pc.localDescription }));
+    }
+
+    window.onload = () => startCall();
+  </script>
+</body>
+</html>
